@@ -2,6 +2,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from werkzeug.utils import secure_filename
 from sqlalchemy import or_
 import os
+import time
 
 from app import db
 from app.models import Note, User
@@ -83,18 +84,19 @@ def add_note():
     subject = request.form.get('subject')
     file = request.files.get('file')
 
-    filename = None
+    filename = ''
 
     if not course or not semester or not subject:
         flash('Course, Semester, and Subject are required.', 'danger')
         return redirect(url_for('notes.view_notes'))
 
     if file and file.filename:
-        filename = secure_filename(file.filename)
+        original_filename = secure_filename(file.filename)
+        filename = f"{int(time.time())}_{original_filename}"
         file.save(os.path.join(UPLOAD_FOLDER, filename))
 
         if not title:
-            title = filename
+            title = original_filename
 
     if title:
         user = User.query.filter_by(username=session['username']).first()

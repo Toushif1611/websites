@@ -8,6 +8,10 @@ with app.app_context():
     # Add new columns if they don't exist
     with db.engine.connect() as conn:
         # Check if columns exist
+        result = conn.execute(text("PRAGMA table_info(user)"))
+        columns = [row[1] for row in result.fetchall()]
+        if 'email_verified' not in columns:
+            conn.execute(text("ALTER TABLE user ADD COLUMN email_verified BOOLEAN DEFAULT 0"))
         result = conn.execute(text("PRAGMA table_info(note)"))
         columns = [row[1] for row in result.fetchall()]
         if 'course' not in columns:

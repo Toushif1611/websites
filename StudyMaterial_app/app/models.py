@@ -8,6 +8,7 @@ class User(db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False)
     email_id = db.Column(db.String(128), unique=True, nullable=False)
     password_hash = db.Column(db.String(128), nullable=False)
+    email_verified = db.Column(db.Boolean, default=False)
 
     # relationship (optional but recommended)
     notes = db.relationship('Note', backref='user', lazy=True)

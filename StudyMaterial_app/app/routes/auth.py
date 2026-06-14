@@ -1,10 +1,18 @@
 # app/routes/auth.py
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
-from app import db
+from app import db, mail, serializer, oauth
 from app.models import User
+from flask_mail import Message
+import threading
 
 # Create a Blueprint for authentication routes
 auth_bp = Blueprint('auth', __name__)
+
+def send_verification_email(user_email, token):
+    verify_url = url_for('auth.verify_email', token=token, _external=True)
+    msg = Message('Verify Your Email', recipients=[user_email])
+    msg.body = f'Please click the link to verify your email: {verify_url}'
+    mail.send(msg)
 
 @auth_bp.route('/')
 def home():
@@ -24,6 +32,9 @@ def login():
         user = User.query.filter_by(username=username).first()
         
         if user and user.check_password(password):
+            if not user.email_verified:
+                flash('Please verify your email before logging in.', 'warning')
+                return redirect(url_for('auth.login'))
             session['username'] = username
             session['user_id'] = user.id
             flash('Login successful!', 'success')
@@ -36,6 +47,14 @@ def login():
     return render_template('login.html')
 
 
+@auth_bp.route('/logout')
+def logout():
+    session.pop('username', None)
+    session.pop('user_id', None)
+    flash('Logged out successfully.', 'info')
+    return redirect(url_for('auth.login'))
+
+
 # Route for user registration
 @auth_bp.route('/register', methods=['GET', 'POST'])
 def register():
@@ -45,8 +64,8 @@ def register():
         password = request.form.get('password')
         confirm_password = request.form.get('confirm_password')
 
-        if not username or not password:
-            flash('Username and password are required.', 'danger')
+        if not username or not email_id or not password:
+            flash('Username, email, and password are required.', 'danger')
             return redirect(url_for('auth.register'))
         
         if password != confirm_password:
@@ -54,27 +73,70 @@ def register():
             return redirect(url_for('auth.register'))
         
         existing_user = User.query.filter_by(username=username).first()
+        existing_email = User.query.filter_by(email_id=email_id).first()
         if existing_user:
             flash('Username already exists. Please choose another.', 'danger')
             return redirect(url_for('auth.register'))
+        if existing_email:
+            flash('Email already registered. Please log in or use another email.', 'danger')
+            return redirect(url_for('auth.register'))
         
-        new_user = User(username=username, email_id=email_id)
+        new_user = User(username=username, email_id=email_id, email_verified=False)
         new_user.set_password(password)
         db.session.add(new_user)
         db.session.commit()
         
-        flash('Account created successfully! Please log in.', 'success')
+        token = serializer.dumps(email_id, salt='email-confirm')
+        threading.Thread(target=send_verification_email, args=(email_id, token)).start()
+        
+        flash('Account created successfully! Please check your email to verify your account.', 'success')
         return redirect(url_for('auth.login'))
 
     return render_template('register.html')
 
-# Route for user logout
-@auth_bp.route('/logout')
-def logout():
-    session.pop('username', None)
-    session.pop('user_id', None)
-    flash('You have been logged out.', 'info')
+@auth_bp.route('/verify_email/<token>')
+def verify_email(token):
+    try:
+        email = serializer.loads(token, salt='email-confirm', max_age=3600)
+    except Exception:
+        flash('Verification link is invalid or has expired.', 'danger')
+        return redirect(url_for('auth.login'))
+
+    user = User.query.filter_by(email_id=email).first()
+    if user:
+        user.email_verified = True
+        db.session.commit()
+        flash('Email verified successfully! Please log in.', 'success')
+    else:
+        flash('User not found.', 'danger')
+
     return redirect(url_for('auth.login'))
+
+# Route for user logout
+@auth_bp.route('/login/google')
+def login_google():
+    redirect_uri = url_for('auth.authorize_google', _external=True)
+    return oauth.google.authorize_redirect(redirect_uri)
+
+@auth_bp.route('/authorize/google')
+def authorize_google():
+    token = oauth.google.authorize_access_token()
+    user_info = oauth.google.parse_id_token(token)
+    email = user_info['email']
+    name = user_info.get('name', email.split('@')[0])
+
+    user = User.query.filter_by(email_id=email).first()
+    if not user:
+        # Create new user with verified email
+        user = User(username=name.replace(' ', '_'), email_id=email, email_verified=True)
+        user.set_password('')  # No password for OAuth users
+        db.session.add(user)
+        db.session.commit()
+
+    session['username'] = user.username
+    session['user_id'] = user.id
+    flash('Logged in with Google successfully!', 'success')
+    return redirect(url_for('notes.view_notes'))
 
 @auth_bp.route('/dashboard')
 def dashboard():
